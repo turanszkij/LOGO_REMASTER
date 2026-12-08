@@ -345,7 +345,6 @@ static void menu_update_options(bool leftDown) {
                         g_menu.itemOptions.pos.x = -g_menu.itemOptions.pos.w;
                         g_menu.itemExit.pos.x = -g_menu.itemExit.pos.w;
                     }
-                    g_menu.applyButtonPressed = true;
                 }
             } else {
                 g_menu.itemAccept.currentFrame = 0;
@@ -546,7 +545,9 @@ void menu_draw() {
     g_render.draw_sprite(g_menu.logoTex, g_menu.logoRect, Colors::White());
 
     g_menu.itemNew.draw(g_render);
-    g_menu.itemLoad.draw(g_render);
+    if (vfs_exists("DATA/Savedata.txt")) {
+        g_menu.itemLoad.draw(g_render);
+    }
     g_menu.itemOptions.draw(g_render);
     g_menu.itemExit.draw(g_render);
 
@@ -574,14 +575,6 @@ void menu_draw() {
                            (float)g_menu.itemAccept.pos.center_x() - accW * 0.5f,
                            (float)g_menu.itemAccept.pos.center_y() - accH * 0.5f + 5.0f,
                            Colors::White());
-
-        g_menu.itemPopup.draw(g_render);
-        float popW = font_measure_w(g_menu.fontPopup, g_menu.menutext[10]);
-        g_render.draw_text(g_menu.fontPopup, g_menu.menutext[10],
-                           (float)g_menu.itemPopup.pos.center_x() - popW * 0.5f,
-                           (float)(g_menu.itemPopup.pos.center_y() - g_menu.itemPopup.pos.h / 4),
-                           Colors::Red());
-        g_menu.itemPopupBtn.draw(g_render);
     }
 
     g_menu.pointer.draw(g_render);

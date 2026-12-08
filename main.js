@@ -18,7 +18,7 @@ const textEncoder = new TextEncoder();
 // Asset Lists (Main Menu critical set vs background sets)
 // ============================================================
 const MENU_TXTS = [
-  "DATA/SavedOption.ini", "DATA/Savedata.txt", "DATA/Bgdata.txt",
+  "DATA/SavedOption.ini",
   "LANG/MainMenu/langen.txt", "LANG/MainMenu/langhu.txt"
 ];
 
