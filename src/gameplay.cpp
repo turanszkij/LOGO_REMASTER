@@ -51,18 +51,20 @@ struct CharacterObj {
     int damage;
     int xp;
     int jumptime;
+    int coyoteTimer;
+    int jumpBuffer;
+    int lastDx, lastDy;
     int elapsedFrameTime;
     int hp;
 
     void clear() { memset(this, 0, sizeof(*this)); tex = -1; }
 
-    void update_player() {
+    void sync_sprite_and_hitbox() {
         if (!active) return;
         if (tex >= 0 && divH > 0 && divV > 0) {
             int tw = tex_w(tex), th = tex_h(tex);
             src = Rect(currentFrameX * (tw / divH), currentFrameY * (th / divV), tw / divH, th / divV);
         }
-        pos.offset((int)vel.x, (int)vel.y);
         if (pos.w == 50) { // Player 1
             if (currentFrameY == 0) hitbox = Rect(pos.x, pos.y, 20, 125);
             else                    hitbox = Rect(pos.right() - 20, pos.y, 20, 125);
@@ -78,6 +80,12 @@ struct CharacterObj {
                 hitbox.y = pos.y + pos.h - pos.h / 4;
             }
         }
+    }
+
+    void update_player() {
+        if (!active) return;
+        pos.offset((int)vel.x, (int)vel.y);
+        sync_sprite_and_hitbox();
     }
 
     void update_enemy() {
@@ -517,15 +525,13 @@ static void gp_grass_move(const CharacterObj& ch) {
 }
 
 static void gp_update_bg(const CharacterObj& ch) {
+    if (ch.lastDx == 0 && ch.lastDy == 0) return;
     for (int j = 1; j < 4; j++) {
         for (int i = 0; i < 5; i++) {
             BgLayerObj& l = g_gp.layer[j][i];
-            if (l.active &&
-                ((ch.vel.x != -3.0f && ch.vel.x != 3.0f) ||
-                 (ch.vel.x == -3.0f && ch.vel.y > 0.0f) ||
-                 (ch.vel.x == 3.0f && ch.vel.y > 0.0f))) {
-                l.vel.x = -ch.vel.x;
-                l.vel.y = -ch.vel.y;
+            if (l.active) {
+                l.vel.x = (float)(-ch.lastDx);
+                l.vel.y = (float)(-ch.lastDy);
                 l.update();
             }
         }
@@ -1190,189 +1196,263 @@ static void gp_load_level() {
     g_gp.camera.update(g_gp.player.pos);
 }
 
-static void gp_collide_world(CharacterObj& ch, HudData& d) {
-    if (!ch.active) return;
-    ch.jumptime = 1;
-    for (int j = 0; j < MAX_ROWS; j++) {
-        for (int i = 0; i < g_gp.sCols; i++) {
-            TileObj& t = g_gp.tile[j][i];
-            if (!t.active) continue;
-            if (!ch.pos.intersects(t.pos)) continue;
+static bool gp_is_solid_tile(const TileObj& t, bool forY, Rect& outBox) {
+    if (!t.active) return false;
+    switch (t.id) {
+        case '3':
+            // Exact 100x100 grid collision box flush with top of visual block (prevents internal seam snagging)
+            outBox = Rect(t.pos.x + 10, t.pos.y, 100, 100);
+            return true;
+        case '#':
+            outBox = t.pos;
+            return true;
+        case '8':
+            if (g_gp.slot1 != KEY_OWN_RED) { outBox = t.pos; return true; }
+            return false;
+        case '9':
+            if (g_gp.slot1 != KEY_OWN_BLUE) { outBox = t.pos; return true; }
+            return false;
+        case 'A':
+            if (!forY && g_gp.slot1 != KEY_OWN_RED) { outBox = t.pos; return true; }
+            return false;
+        case 'K':
+            if (!forY && g_gp.slot1 != KEY_OWN_BLUE) { outBox = t.pos; return true; }
+            return false;
+        default:
+            return false;
+    }
+}
 
-            if (t.id == '1' || t.id == 'B' || t.id == 'J') {
-                if (ch.pos.bottom() <= t.pos.center_y() - 10 && ch.vel.y >= 0.0f) {
-                    ch.pos.y = t.pos.top() - ch.pos.h + 1;
-                    ch.jumptime = 0;
-                }
-            } else {
-                switch (t.id) {
-                    case '3': {
-                        if (ch.pos.bottom() <= t.pos.bottom() - 20) {
-                            ch.pos.y = t.pos.top() - ch.pos.h + 2;
-                            ch.jumptime = 0;
-                        } else if (ch.vel.y < 0.0f) {
-                            ch.pos.y = t.pos.bottom() + 1;
-                            ch.vel.y *= -0.2f;
-                        } else {
-                            if (ch.pos.left() < t.pos.center_x()) {
-                                ch.vel.x = 0; ch.pos.x = t.pos.left() - ch.pos.w;
-                            } else {
-                                ch.vel.x = 0; ch.pos.x = t.pos.right();
-                            }
-                        }
-                        break;
-                    }
-                    case 'E': {
-                        if (g_gp.state != PS_DEAD) {
-                            char nextPath[64];
-                            StrBuf sb(nextPath, sizeof(nextPath));
-                            sb.add("GAME/LEVELS/level"); sb.add_int(g_gp.levelnow + 1); sb.add(".txt");
-                            if (vfs_exists(sb.c_str()) && g_gp.levelnow + 1 < 43) {
-                                g_gp.state = PS_COMPLETELEVEL;
-                                g_gp.levelnow++;
-                                gp_load_level();
-                                return;
-                            }
-                        }
-                        break;
-                    }
-                    case 'P': {
-                        if (d.hp > 0) {
-                            int targetNode = 0;
-                            if (str_eq(g_gp.set, "set0")) targetNode = 3;
-                            else if (str_eq(g_gp.set, "set1")) targetNode = 4;
-                            else if (str_eq(g_gp.set, "set2")) targetNode = 6;
-                            else if (str_eq(g_gp.set, "set3")) targetNode = 7;
-                            else if (str_eq(g_gp.set, "set4")) targetNode = 8;
-                            else if (str_eq(g_gp.set, "set5")) targetNode = 9;
-                            else if (str_eq(g_gp.set, "set6")) targetNode = 11;
-                            if (targetNode > 0) {
-                                g_gp.displayNodes = (g_gp.displayNodesCompleted < targetNode) ? targetNode : g_gp.displayNodesCompleted;
-                            }
-                        }
-                        gp_save_game(g_gp.completeSet);
-                        c_strcpy(g_gp.completeSet, sizeof(g_gp.completeSet), g_gp.set);
-                        return;
-                    }
-                    case 'O': {
-                        if (ch.vel.y > 0.0f) ch.vel.y = -40.0f;
-                        break;
-                    }
-                    case '#': {
-                        if (ch.pos.bottom() <= t.pos.center_y() - 10) {
-                            ch.pos.y = t.pos.top() - ch.pos.h + 2;
-                            ch.jumptime = 0;
-                        } else if (ch.vel.y < 0.0f) {
-                            ch.pos.y = t.pos.bottom() + 1;
-                            ch.vel.y *= -0.5f;
-                        } else {
-                            if (ch.pos.left() < t.pos.center_x()) {
-                                ch.vel.x = 0; ch.pos.x = t.pos.left() - ch.pos.w;
-                            } else {
-                                ch.vel.x = 0; ch.pos.x = t.pos.right();
-                            }
-                        }
-                        break;
-                    }
-                    case 'x': {
-                        d.hp = 0;
-                        break;
-                    }
-                    case 'A': {
-                        if (g_gp.slot1 != KEY_OWN_RED) {
-                            ch.vel.x = 0;
-                            if (ch.pos.left() < t.pos.center_x()) ch.pos.x = t.pos.left() - ch.pos.w;
-                            else                                   ch.pos.x = t.pos.right();
-                        }
-                        break;
-                    }
-                    case '8': {
-                        if (g_gp.slot1 != KEY_OWN_RED) {
-                            if (ch.pos.bottom() <= t.pos.bottom() - t.pos.h / 4) {
-                                ch.pos.y = t.pos.top() - ch.pos.h + 2; ch.jumptime = 0;
-                            } else if (ch.vel.y < 0.0f) {
-                                ch.pos.y = t.pos.bottom() + 1; ch.vel.y *= -0.2f;
-                            } else {
-                                ch.vel.x = 0;
-                                if (ch.pos.left() < t.pos.center_x()) ch.pos.x = t.pos.left() - ch.pos.w;
-                                else                                   ch.pos.x = t.pos.right();
-                            }
-                        }
-                        break;
-                    }
-                    case 'K': {
-                        if (g_gp.slot1 != KEY_OWN_BLUE) {
-                            ch.vel.x = 0;
-                            if (ch.pos.left() < t.pos.center_x()) ch.pos.x = t.pos.left() - ch.pos.w;
-                            else                                   ch.pos.x = t.pos.right();
-                        }
-                        break;
-                    }
-                    case '9': {
-                        if (g_gp.slot1 != KEY_OWN_BLUE) {
-                            if (ch.pos.bottom() <= t.pos.bottom() - t.pos.h / 4) {
-                                ch.pos.y = t.pos.top() - ch.pos.h + 2; ch.jumptime = 0;
-                            } else if (ch.vel.y < 0.0f) {
-                                ch.pos.y = t.pos.bottom() + 1; ch.vel.y *= -0.2f;
-                            } else {
-                                ch.vel.x = 0;
-                                if (ch.pos.left() < t.pos.center_x()) ch.pos.x = t.pos.left() - ch.pos.w;
-                                else                                   ch.pos.x = t.pos.right();
-                            }
-                        }
-                        break;
-                    }
-                    case 'X': {
-                        for (int k = 0; k < 10; k++) {
-                            if (g_gp.keys[k].active) g_gp.keys[k].pos = g_gp.keys[k].origin;
-                        }
-                        g_gp.slot1 = KEY_OWN_NONE;
-                        break;
-                    }
-                    case 'S': {
-                        if (d.hp > 0) {
-                            t.active = false;
-                            c_strcpy(g_gp.completeSet, sizeof(g_gp.completeSet), " ");
-                            gp_save_game(g_gp.completeSet);
-                        }
-                        break;
-                    }
-                    case '*': {
-                        sfx_play(g_gp.sfxXp);
-                        int gain = 1 * (g_gp.levelnow + 1);
-                        d.xp += gain;
-                        t.active = false;
-                        g_gp.counterx = (g_gp.counterx < 9) ? (g_gp.counterx + 1) : 0;
-                        gp_xp_text(ch, gain);
-                        break;
-                    }
-                    case 'H': {
-                        sfx_play(g_gp.sfxPotion);
-                        int gain = 20 * (g_gp.levelnow + 1);
-                        d.hp += gain;
-                        if (d.hp > d.maxhp) d.hp = d.maxhp;
-                        t.active = false;
-                        char txt[32];
-                        StrBuf sb(txt, sizeof(txt)); sb.add_int(gain); sb.add(" HP");
-                        g_gp.floatingD1.spawn(g_gp.fontFloating, sb.c_str(),
-                            Vec2((float)ch.hitbox.center_x(), (float)ch.hitbox.top()),
-                            Vec2(0, -2), Colors::Aqua(), 1, 40);
-                        break;
-                    }
-                    case 'M': {
-                        sfx_play(g_gp.sfxMagic);
-                        d.magicAmount++;
-                        t.active = false;
-                        g_gp.floatingD1.spawn(g_gp.fontFloating, "1 Magic",
-                            Vec2((float)ch.hitbox.center_x(), (float)ch.hitbox.top()),
-                            Vec2(0, -2), Colors::Blue(), 1, 40);
-                        break;
-                    }
-                    default: break;
+static bool gp_is_oneway_tile(const TileObj& t) {
+    return t.active && (t.id == '1' || t.id == 'B' || t.id == 'J');
+}
+
+// Axis-separated movement + collision (X then Y) with swept one-way platform landing
+static void gp_move_and_collide(CharacterObj& ch, HudData& d, bool isPlayer) {
+    if (!ch.active) return;
+
+    int prevX = ch.pos.x;
+    int prevY = ch.pos.y;
+    int prevBottom = ch.pos.bottom();
+
+    // Helper column range around character
+    auto col_bounds = [](const Rect& r, int& c0, int& c1) {
+        c0 = (r.left() / 100) - 2;
+        c1 = (r.right() / 100) + 2;
+        if (c0 < 0) c0 = 0;
+        if (c1 >= g_gp.sCols) c1 = g_gp.sCols - 1;
+    };
+
+    // 1. Move & resolve X axis
+    int dx = (int)ch.vel.x;
+    if (dx != 0) {
+        ch.pos.x += dx;
+        int c0, c1;
+        col_bounds(ch.pos, c0, c1);
+        for (int j = 0; j < MAX_ROWS; j++) {
+            for (int i = c0; i <= c1; i++) {
+                Rect box;
+                if (!gp_is_solid_tile(g_gp.tile[j][i], false, box)) continue;
+                if (!ch.pos.intersects(box)) continue;
+                if (dx > 0) {
+                    ch.pos.x = box.left() - ch.pos.w;
+                    ch.vel.x = 0;
+                } else {
+                    ch.pos.x = box.right();
+                    ch.vel.x = 0;
                 }
             }
         }
     }
+
+    // 2. Move & resolve Y axis
+    int dy = (int)ch.vel.y;
+    ch.pos.y += dy;
+    bool grounded = false;
+
+    int c0, c1;
+    col_bounds(ch.pos, c0, c1);
+
+    // 2a. Solid tiles (blocks, traps, locked small gates)
+    for (int j = 0; j < MAX_ROWS; j++) {
+        for (int i = c0; i <= c1; i++) {
+            Rect box;
+            if (!gp_is_solid_tile(g_gp.tile[j][i], true, box)) continue;
+            if (!ch.pos.intersects(box)) continue;
+            if (dy >= 0) {
+                ch.pos.y = box.top() - ch.pos.h;
+                ch.vel.y = 0;
+                grounded = true;
+            } else {
+                ch.pos.y = box.bottom();
+                ch.vel.y = 0;
+            }
+        }
+    }
+
+    // 2b. One-way platforms (swept crossing prevents tunneling at high fall speed AND prevents side-snap)
+    if (dy >= 0 && ch.vel.y >= 0.0f) {
+        for (int j = 0; j < MAX_ROWS; j++) {
+            for (int i = c0; i <= c1; i++) {
+                const TileObj& t = g_gp.tile[j][i];
+                if (!gp_is_oneway_tile(t)) continue;
+                if (ch.pos.right() <= t.pos.left() || ch.pos.left() >= t.pos.right()) continue;
+                if (prevBottom <= t.pos.top() + 8 && ch.pos.bottom() >= t.pos.top()) {
+                    if (!grounded || (t.pos.top() - ch.pos.h) < ch.pos.y) {
+                        ch.pos.y = t.pos.top() - ch.pos.h;
+                        ch.vel.y = 0;
+                        grounded = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2c. Flush ground support probe (2px below feet when not rising)
+    if (!grounded && ch.vel.y >= 0.0f) {
+        Rect foot(ch.pos.x, ch.pos.bottom(), ch.pos.w, 2);
+        for (int j = 0; j < MAX_ROWS && !grounded; j++) {
+            for (int i = c0; i <= c1 && !grounded; i++) {
+                const TileObj& t = g_gp.tile[j][i];
+                if (!t.active) continue;
+                Rect box;
+                if (gp_is_solid_tile(t, true, box)) {
+                    if (foot.intersects(box) && ch.pos.bottom() <= box.top() + 2) {
+                        ch.pos.y = box.top() - ch.pos.h;
+                        ch.vel.y = 0;
+                        grounded = true;
+                    }
+                } else if (gp_is_oneway_tile(t)) {
+                    if (ch.pos.right() > t.pos.left() && ch.pos.left() < t.pos.right() &&
+                        ch.pos.bottom() >= t.pos.top() - 2 && ch.pos.bottom() <= t.pos.top() + 2) {
+                        ch.pos.y = t.pos.top() - ch.pos.h;
+                        ch.vel.y = 0;
+                        grounded = true;
+                    }
+                }
+            }
+        }
+    }
+
+    ch.jumptime = grounded ? 0 : 1;
+    if (grounded) {
+        ch.coyoteTimer = 5;
+    } else if (ch.coyoteTimer > 0) {
+        ch.coyoteTimer--;
+    }
+
+    // 3. Triggers, bouncers, pickups, portals
+    col_bounds(ch.pos, c0, c1);
+    for (int j = 0; j < MAX_ROWS; j++) {
+        for (int i = c0; i <= c1; i++) {
+            TileObj& t = g_gp.tile[j][i];
+            if (!t.active) continue;
+            if (!ch.pos.intersects(t.pos)) continue;
+
+            switch (t.id) {
+                case 'O': {
+                    if (ch.vel.y >= 0.0f) {
+                        ch.vel.y = -40.0f;
+                        ch.jumptime = 1;
+                        ch.coyoteTimer = 0;
+                    }
+                    break;
+                }
+                case 'E': {
+                    if (isPlayer && g_gp.state != PS_DEAD) {
+                        char nextPath[64];
+                        StrBuf sb(nextPath, sizeof(nextPath));
+                        sb.add("GAME/LEVELS/level"); sb.add_int(g_gp.levelnow + 1); sb.add(".txt");
+                        if (vfs_exists(sb.c_str()) && g_gp.levelnow + 1 < 43) {
+                            g_gp.state = PS_COMPLETELEVEL;
+                            g_gp.levelnow++;
+                            gp_load_level();
+                            return;
+                        }
+                    }
+                    break;
+                }
+                case 'P': {
+                    if (!isPlayer) break;
+                    if (d.hp > 0) {
+                        int targetNode = 0;
+                        if (str_eq(g_gp.set, "set0")) targetNode = 3;
+                        else if (str_eq(g_gp.set, "set1")) targetNode = 4;
+                        else if (str_eq(g_gp.set, "set2")) targetNode = 6;
+                        else if (str_eq(g_gp.set, "set3")) targetNode = 7;
+                        else if (str_eq(g_gp.set, "set4")) targetNode = 8;
+                        else if (str_eq(g_gp.set, "set5")) targetNode = 9;
+                        else if (str_eq(g_gp.set, "set6")) targetNode = 11;
+                        if (targetNode > 0) {
+                            g_gp.displayNodes = (g_gp.displayNodesCompleted < targetNode) ? targetNode : g_gp.displayNodesCompleted;
+                        }
+                    }
+                    gp_save_game(g_gp.completeSet);
+                    c_strcpy(g_gp.completeSet, sizeof(g_gp.completeSet), g_gp.set);
+                    return;
+                }
+                case 'x': {
+                    d.hp = 0;
+                    break;
+                }
+                case 'X': {
+                    if (!isPlayer) break;
+                    for (int k = 0; k < 10; k++) {
+                        if (g_gp.keys[k].active) g_gp.keys[k].pos = g_gp.keys[k].origin;
+                    }
+                    g_gp.slot1 = KEY_OWN_NONE;
+                    break;
+                }
+                case 'S': {
+                    if (isPlayer && d.hp > 0) {
+                        t.active = false;
+                        c_strcpy(g_gp.completeSet, sizeof(g_gp.completeSet), " ");
+                        gp_save_game(g_gp.completeSet);
+                    }
+                    break;
+                }
+                case '*': {
+                    if (!isPlayer) break;
+                    sfx_play(g_gp.sfxXp);
+                    int gain = 1 * (g_gp.levelnow + 1);
+                    d.xp += gain;
+                    t.active = false;
+                    g_gp.counterx = (g_gp.counterx < 9) ? (g_gp.counterx + 1) : 0;
+                    gp_xp_text(ch, gain);
+                    break;
+                }
+                case 'H': {
+                    if (!isPlayer) break;
+                    sfx_play(g_gp.sfxPotion);
+                    int gain = 20 * (g_gp.levelnow + 1);
+                    d.hp += gain;
+                    if (d.hp > d.maxhp) d.hp = d.maxhp;
+                    t.active = false;
+                    char txt[32];
+                    StrBuf sb(txt, sizeof(txt)); sb.add_int(gain); sb.add(" HP");
+                    g_gp.floatingD1.spawn(g_gp.fontFloating, sb.c_str(),
+                        Vec2((float)ch.hitbox.center_x(), (float)ch.hitbox.top()),
+                        Vec2(0, -2), Colors::Aqua(), 1, 40);
+                    break;
+                }
+                case 'M': {
+                    if (!isPlayer) break;
+                    sfx_play(g_gp.sfxMagic);
+                    d.magicAmount++;
+                    t.active = false;
+                    g_gp.floatingD1.spawn(g_gp.fontFloating, "1 Magic",
+                        Vec2((float)ch.hitbox.center_x(), (float)ch.hitbox.top()),
+                        Vec2(0, -2), Colors::Blue(), 1, 40);
+                    break;
+                }
+                default: break;
+            }
+        }
+    }
+
+    ch.lastDx = ch.pos.x - prevX;
+    ch.lastDy = ch.pos.y - prevY;
+    ch.sync_sprite_and_hitbox();
 }
 
 static void gp_stats_init() {
@@ -1932,10 +2012,7 @@ void gameplay_update() {
         if (g_gp.dataSaveTime >= 100) g_gp.dataSaveTime = 0;
     }
 
-    // World collision for P1 & keys & P2
-    gp_collide_world(g_gp.player, g_gp.data);
-    if (gameplay_completed_set()) return;
-
+    // Key pickup follow for P1
     for (int k = 0; k < 10; k++) {
         KeyObj& x = g_gp.keys[k];
         if (!x.active) continue;
@@ -1948,11 +2025,6 @@ void gameplay_update() {
             x.pos.x = x.origin.x;
             x.pos.y = x.origin.y;
         }
-    }
-
-    if (g_gp.player2.active) {
-        gp_collide_world(g_gp.player2, g_gp.data2);
-        if (gameplay_completed_set()) return;
     }
 
     // Enemies update
@@ -2251,8 +2323,7 @@ void gameplay_update() {
         }
 
         gp_jump(wb, g_gp.data);
-        gp_collide_world(wb, g_gp.dataWitchBoss);
-        wb.update_player();
+        gp_move_and_collide(wb, g_gp.dataWitchBoss, false);
     }
 
     // Player 1 Alive
@@ -2274,7 +2345,6 @@ void gameplay_update() {
         }
 
         gp_grass_move(g_gp.player);
-        gp_jump(g_gp.player, g_gp.data);
 
         if (g_gp.state != PS_ATTACKING) {
             g_gp.player.elapsedFrameTime++;
@@ -2284,38 +2354,61 @@ void gameplay_update() {
             bool kDown  = g_input.key_down(KEY_S) || g_input.pad[0].dpadDown;
             bool kJump  = g_input.key_down(KEY_SPACE) || g_input.key_down(KEY_W) || g_input.pad[0].dpadUp || g_input.pad[0].btnA;
 
-            if (kRight && !g_input.key_down(KEY_A) && !g_input.key_down(KEY_S)) {
-                if (g_gp.player.vel.x < (float)(12 + g_gp.data.level / 200)) g_gp.player.vel.x += 3;
-                g_gp.player.currentFrameY = 0;
-                gp_move_sideways(g_gp.player);
-            }
-            if (kLeft && !g_input.key_down(KEY_D) && !g_input.key_down(KEY_S)) {
-                if (g_gp.player.vel.x > (float)(-12 - g_gp.data.level / 200)) g_gp.player.vel.x -= 3;
-                g_gp.player.currentFrameY = 1;
-                gp_move_sideways(g_gp.player);
-            }
-            if (kJump && (g_gp.player.jumptime == 0 || g_gp.flying) && !g_input.key_down(KEY_S) && (!g_gp.jumpKeyPressed1 || g_gp.flying)) {
-                g_gp.player.jumptime = 1;
-                g_gp.player.vel.y = (float)(-24 - g_gp.data.level / 200);
+            // Jump buffer + clean key release reset
+            if (kJump && !g_gp.jumpKeyPressed1) {
+                g_gp.player.jumpBuffer = 6;
                 g_gp.jumpKeyPressed1 = true;
-            } else if (g_gp.jumpKeyPressed1 && g_gp.player.jumptime == 0 && !kJump) {
+            } else if (!kJump) {
                 g_gp.jumpKeyPressed1 = false;
             }
-            if (kDown && g_gp.player.jumptime == 0) {
-                g_gp.player.currentFrameX = 6;
-                g_gp.player.vel = Vec2(0, 0);
-                g_gp.state = PS_CROUCHING;
-            }
-            if (!kRight && !kLeft && !kDown && g_gp.player.jumptime == 0) {
-                if (g_gp.player.elapsedFrameTime < 10) g_gp.player.currentFrameX = 0;
-                else if (g_gp.player.elapsedFrameTime > 10) g_gp.player.currentFrameX = 1;
-                if (g_gp.player.elapsedFrameTime > 20) g_gp.player.elapsedFrameTime = 0;
-                g_gp.player.vel.x *= 0.8f;
-                if (g_gp.player.vel.x < 0.01f && g_gp.player.vel.x > -0.01f) g_gp.player.vel.x = 0;
-                if (g_gp.state != PS_UNDAMAGABLE) g_gp.state = PS_IDLE;
+            if (g_gp.player.jumpBuffer > 0) g_gp.player.jumpBuffer--;
+
+            // Gravity (applied when airborne)
+            if (g_gp.player.jumptime != 0) {
+                if (g_gp.player.vel.y < 30.0f) g_gp.player.vel.y += 1.0f;
+                g_gp.player.currentFrameX = 5;
             }
 
-            if (g_gp.state != PS_CROUCHING) {
+            // Trigger jump (supports coyote time + jump buffer + flying cheat)
+            if (((g_gp.player.jumpBuffer > 0 && (g_gp.player.jumptime == 0 || g_gp.player.coyoteTimer > 0)) ||
+                 (g_gp.flying && kJump)) && !kDown) {
+                g_gp.player.jumptime = 1;
+                g_gp.player.coyoteTimer = 0;
+                g_gp.player.jumpBuffer = 0;
+                g_gp.player.vel.y = (float)(-24 - g_gp.data.level / 200);
+            }
+
+            bool crouching = (kDown && g_gp.player.jumptime == 0);
+            float maxSpeed = (g_gp.player.jumptime == 0)
+                ? (float)(12 + g_gp.data.level / 200)
+                : (float)(9 + g_gp.data.level / 400);
+
+            if (crouching) {
+                g_gp.player.currentFrameX = 6;
+                g_gp.player.vel.x = 0;
+                g_gp.state = PS_CROUCHING;
+            } else if (kRight && !kLeft) {
+                g_gp.player.vel.x += 3.0f;
+                if (g_gp.player.vel.x > maxSpeed) g_gp.player.vel.x = maxSpeed;
+                g_gp.player.currentFrameY = 0;
+                gp_move_sideways(g_gp.player);
+            } else if (kLeft && !kRight) {
+                g_gp.player.vel.x -= 3.0f;
+                if (g_gp.player.vel.x < -maxSpeed) g_gp.player.vel.x = -maxSpeed;
+                g_gp.player.currentFrameY = 1;
+                gp_move_sideways(g_gp.player);
+            } else {
+                // Friction on ground, gentle drag in air
+                g_gp.player.vel.x *= (g_gp.player.jumptime == 0) ? 0.8f : 0.90f;
+                if (g_gp.player.vel.x < 0.25f && g_gp.player.vel.x > -0.25f) g_gp.player.vel.x = 0;
+                if (g_gp.player.jumptime == 0) {
+                    if (g_gp.player.elapsedFrameTime < 10) g_gp.player.currentFrameX = 0;
+                    else if (g_gp.player.elapsedFrameTime > 10) g_gp.player.currentFrameX = 1;
+                    if (g_gp.player.elapsedFrameTime > 20) g_gp.player.elapsedFrameTime = 0;
+                }
+            }
+
+            if (!crouching) {
                 if (g_gp.player.vel.y < 0)      g_gp.state = PS_JUMPING;
                 else if (g_gp.player.vel.y > 0) g_gp.state = PS_FALLING;
                 else if (g_gp.player.vel.x != 0) g_gp.state = PS_MOVING;
@@ -2400,7 +2493,6 @@ void gameplay_update() {
             gp_save_game(g_gp.completeSet);
         }
         if (g_gp.player2.active) {
-            gp_jump(g_gp.player2, g_gp.data2);
             if (g_gp.state2 != PS_ATTACKING) {
                 g_gp.player2.elapsedFrameTime++;
                 bool kR = g_input.key_down(KEY_RIGHT) || g_input.pad[1].dpadRight;
@@ -2408,39 +2500,58 @@ void gameplay_update() {
                 bool kD = g_input.key_down(KEY_DOWN)  || g_input.pad[1].dpadDown;
                 bool kJ = g_input.key_down(KEY_UP) || g_input.key_down(KEY_NUMPAD0) || g_input.pad[1].dpadUp || g_input.pad[1].btnA;
 
-                if (kR && !g_input.key_down(KEY_LEFT) && !g_input.key_down(KEY_DOWN)) {
-                    if (g_gp.player2.vel.x < (float)(12 + g_gp.data.level / 200)) g_gp.player2.vel.x += 3;
-                    g_gp.player2.currentFrameY = 0; gp_move_sideways(g_gp.player2);
-                }
-                if (kL && !g_input.key_down(KEY_RIGHT) && !g_input.key_down(KEY_DOWN)) {
-                    if (g_gp.player2.vel.x > (float)(-12 - g_gp.data.level / 200)) g_gp.player2.vel.x -= 3;
-                    g_gp.player2.currentFrameY = 1; gp_move_sideways(g_gp.player2);
-                }
-                if (kJ && (g_gp.player2.jumptime == 0 || g_gp.flying) && !g_input.key_down(KEY_DOWN) && (!g_gp.jumpKeyPressed2 || g_gp.flying)) {
-                    g_gp.player2.jumptime = 1;
-                    g_gp.player2.vel.y = (float)(-24 - g_gp.data.level / 200);
+                if (kJ && !g_gp.jumpKeyPressed2) {
+                    g_gp.player2.jumpBuffer = 6;
                     g_gp.jumpKeyPressed2 = true;
-                } else if (g_gp.jumpKeyPressed2 && g_gp.player2.jumptime == 0 && !kJ) {
+                } else if (!kJ) {
                     g_gp.jumpKeyPressed2 = false;
                 }
-                if (kD && g_gp.player2.jumptime == 0) {
+                if (g_gp.player2.jumpBuffer > 0) g_gp.player2.jumpBuffer--;
+
+                if (g_gp.player2.jumptime != 0) {
+                    if (g_gp.player2.vel.y < 30.0f) g_gp.player2.vel.y += 1.0f;
+                    g_gp.player2.currentFrameX = 5;
+                }
+
+                if (((g_gp.player2.jumpBuffer > 0 && (g_gp.player2.jumptime == 0 || g_gp.player2.coyoteTimer > 0)) ||
+                     (g_gp.flying && kJ)) && !kD) {
+                    g_gp.player2.jumptime = 1;
+                    g_gp.player2.coyoteTimer = 0;
+                    g_gp.player2.jumpBuffer = 0;
+                    g_gp.player2.vel.y = (float)(-24 - g_gp.data2.level / 200);
+                }
+
+                bool crouching2 = (kD && g_gp.player2.jumptime == 0);
+                float maxSpeed2 = (g_gp.player2.jumptime == 0)
+                    ? (float)(12 + g_gp.data2.level / 200)
+                    : (float)(9 + g_gp.data2.level / 400);
+
+                if (crouching2) {
                     g_gp.player2.currentFrameX = 6;
-                    g_gp.player2.vel = Vec2(0, 0);
+                    g_gp.player2.vel.x = 0;
                     g_gp.state2 = PS_CROUCHING;
+                } else if (kR && !kL) {
+                    g_gp.player2.vel.x += 3.0f;
+                    if (g_gp.player2.vel.x > maxSpeed2) g_gp.player2.vel.x = maxSpeed2;
+                    g_gp.player2.currentFrameY = 0; gp_move_sideways(g_gp.player2);
+                } else if (kL && !kR) {
+                    g_gp.player2.vel.x -= 3.0f;
+                    if (g_gp.player2.vel.x < -maxSpeed2) g_gp.player2.vel.x = -maxSpeed2;
+                    g_gp.player2.currentFrameY = 1; gp_move_sideways(g_gp.player2);
+                } else {
+                    g_gp.player2.vel.x *= (g_gp.player2.jumptime == 0) ? 0.8f : 0.90f;
+                    if (g_gp.player2.vel.x < 0.25f && g_gp.player2.vel.x > -0.25f) g_gp.player2.vel.x = 0;
+                    if (g_gp.player2.jumptime == 0) {
+                        if (g_gp.player2.elapsedFrameTime < 10) g_gp.player2.currentFrameX = 0;
+                        else if (g_gp.player2.elapsedFrameTime > 10) g_gp.player2.currentFrameX = 1;
+                        if (g_gp.player2.elapsedFrameTime > 20) g_gp.player2.elapsedFrameTime = 0;
+                    }
                 }
-                if (!kR && !kL && !kD && g_gp.player2.jumptime == 0) {
-                    if (g_gp.player2.elapsedFrameTime < 10) g_gp.player2.currentFrameX = 0;
-                    else if (g_gp.player2.elapsedFrameTime > 10) g_gp.player2.currentFrameX = 1;
-                    if (g_gp.player2.elapsedFrameTime > 20) g_gp.player2.elapsedFrameTime = 0;
-                    g_gp.player2.vel.x *= 0.8f;
-                    if (g_gp.player2.vel.x < 0.01f && g_gp.player2.vel.x > -0.01f) g_gp.player2.vel.x = 0;
-                    if (g_gp.state2 != PS_UNDAMAGABLE) g_gp.state2 = PS_IDLE;
-                }
-                if (g_gp.state2 != PS_CROUCHING) {
-                    if (g_gp.player2.vel.y < 0)      g_gp.state2 = PS_JUMPING;
-                    else if (g_gp.player2.vel.y > 0) g_gp.state2 = PS_FALLING;
-                    else if (g_gp.player2.vel.x < 0 || g_gp.player.vel.x > 0) g_gp.state2 = PS_MOVING;
-                    else                             g_gp.state2 = PS_IDLE;
+                if (!crouching2) {
+                    if (g_gp.player2.vel.y < 0)       g_gp.state2 = PS_JUMPING;
+                    else if (g_gp.player2.vel.y > 0)  g_gp.state2 = PS_FALLING;
+                    else if (g_gp.player2.vel.x != 0) g_gp.state2 = PS_MOVING;
+                    else                              g_gp.state2 = PS_IDLE;
                 }
             }
             gp_grass_move(g_gp.player2);
@@ -2566,9 +2677,25 @@ void gameplay_update() {
     g_gp.player.col.a = g_gp.flying ? 100 : 255;
     if (g_gp.player2.active) g_gp.player2.col.a = g_gp.flying ? 100 : 255;
 
-    // Update players & blood effects
-    if (g_gp.player.active)  { g_gp.player.update_player();  g_gp.effectBlood[0].update(); }
-    if (g_gp.player2.active) { g_gp.player2.update_player(); g_gp.effectBlood[1].update(); }
+    // Dead players still fall under gravity cleanly onto platforms
+    if (g_gp.state == PS_DEAD && g_gp.player.active && g_gp.player.jumptime != 0 && g_gp.player.vel.y < 30.0f) {
+        g_gp.player.vel.y += 1.0f;
+    }
+    if (g_gp.state2 == PS_DEAD && g_gp.player2.active && g_gp.player2.jumptime != 0 && g_gp.player2.vel.y < 30.0f) {
+        g_gp.player2.vel.y += 1.0f;
+    }
+
+    // Move & resolve world collisions for players (axis-separated X then Y) + blood effects
+    if (g_gp.player.active) {
+        gp_move_and_collide(g_gp.player, g_gp.data, true);
+        if (gameplay_completed_set()) return;
+        g_gp.effectBlood[0].update();
+    }
+    if (g_gp.player2.active) {
+        gp_move_and_collide(g_gp.player2, g_gp.data2, true);
+        if (gameplay_completed_set()) return;
+        g_gp.effectBlood[1].update();
+    }
 
     // Tile & particle animations at 30Hz (fpsdiv)
     if (g_gp.fpsdiv == 0) {
