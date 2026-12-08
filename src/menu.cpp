@@ -66,19 +66,21 @@ struct MenuBtn {
         src = Rect(currentFrame * (tw / 2), 0, tw / 2, th);
         pos.x += (int)vel.x;
     }
-    void draw(RenderList& rl) const {
+    void draw(RenderList& rl, bool enabled = true) const {
+        Color tint = enabled ? Colors::White() : Color(130, 130, 130, 160);
         if (isPlain) {
-            rl.draw_sprite(tex, pos, Colors::White());
+            rl.draw_sprite(tex, pos, tint);
         } else {
-            rl.draw_sprite(tex, pos, src, Colors::White());
+            rl.draw_sprite(tex, pos, src, tint);
         }
         if (hasText && font >= 0) {
             float mw = font_measure_w(font, text);
             float mh = font_measure_h(font, text);
+            Color tc = enabled ? fontColor : Color(140, 140, 140, 170);
             rl.draw_text(font, text,
                          (float)pos.center_x() - mw * 0.5f,
                          (float)pos.center_y() - mh * 0.5f + 5.0f,
-                         fontColor);
+                         tc);
         }
     }
 };
@@ -545,9 +547,7 @@ void menu_draw() {
     g_render.draw_sprite(g_menu.logoTex, g_menu.logoRect, Colors::White());
 
     g_menu.itemNew.draw(g_render);
-    if (vfs_exists("DATA/Savedata.txt")) {
-        g_menu.itemLoad.draw(g_render);
-    }
+    g_menu.itemLoad.draw(g_render, vfs_exists("DATA/Savedata.txt"));
     g_menu.itemOptions.draw(g_render);
     g_menu.itemExit.draw(g_render);
 
