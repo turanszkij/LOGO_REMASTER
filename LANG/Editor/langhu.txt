@@ -1,0 +1,7 @@
+﻿Világ elmentve!
+TAB: Mentés
+H: Segítség
+Escape: Vissza a térképre
+Enemy köteg: 
+Kulcs köteg: 
+F1 - > F7: Grafikai szettek

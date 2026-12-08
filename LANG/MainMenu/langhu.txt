@@ -1,0 +1,12 @@
+﻿Új Játék
+Mentett állás betöltése
+Konfiguráció
+Kilépés
+Teljes Képernyö:
+Felbontás:
+Egérstílus:
+Zene hangerö:
+Elfogad
+Vissza
+Néhány változtatás csak újraindításkor lép érvénybe!
+Nyelv:

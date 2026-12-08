@@ -1,0 +1,13 @@
+﻿Player Level 
+HP 
+XP 
+Time 
+LEVEL UP!
+New Level: 
+YOU ARE DONE FOR!
+ENTER/START: Retry
+Game saved!
+Weapon:
+You're out of time! The darkness has infected you!
+The Witch
+Summon!

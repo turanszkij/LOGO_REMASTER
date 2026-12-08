@@ -1,0 +1,35 @@
+﻿******************Savedata********************
+unlocked Nodes
+set
+maximum completed set
+player1.pos.x
+player1.pos.y
+player1.magic_amount
+player2.pos.x
+player2.pos.y
+player2.magic_amount
+Current Level number
+player1.level
+player1.maxhp
+player1.hp
+player1.maxxp
+player1.xp
+player1.time
+player1.damage
+player2 isingame
+player2.level
+player2.maxhp
+player2.hp
+player2.maxxp
+player2.xp
+player2.time
+player2.damage
+**********************************************
+
+***************SavedOption********************
+fullscreenmode
+resmode
+pointerstyle
+musicvolume
+language
+**********************************************

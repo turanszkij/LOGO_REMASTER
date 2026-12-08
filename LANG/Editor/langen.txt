@@ -1,0 +1,7 @@
+﻿World saved!
+TAB: Save
+H: Help
+Escape: Back to map
+Enemy Batch: 
+Key Batch:
+F1 -> F7: Graphical Sets

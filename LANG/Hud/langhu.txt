@@ -1,0 +1,13 @@
+﻿Játékos szint
+HP 
+XP 
+Idö 
+SZINTLÉPÉS!
+Új szinted: 
+ELINTÉZTEK!
+ENTER/START: Ujratöltés
+Állás elmentve!
+Fegyver:
+Elkéstél! A sötétség megfertözött!
+A Boszorkány
+Idézés!

@@ -1,0 +1,12 @@
+﻿New Game
+Load Game
+Options
+Exit
+Full Screen:
+Resolution:
+Pointer style:
+Music Volume:
+Accept
+Back
+Some changes need the game to restart!
+Language:

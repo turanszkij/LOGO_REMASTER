@@ -1,0 +1,6 @@
+﻿PAUSE MENU
+Folytatás
+Segítség
+Visszatérés a térképre
+Fömenu
+Kilépés
